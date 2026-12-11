@@ -249,9 +249,7 @@ def test_legacy_triton_config_and_fallback(monkeypatch, configured):
 
 
 def test_legacy_scale_format_rejects_native_split_override():
-    with pytest.raises(
-        AssertionError, match="split_k override requires native group32"
-    ):
+    with pytest.raises(AssertionError, match="split_k override requires group32"):
         gemm_op_a8w8.gemm_a8w8_blockscale(
             torch.empty((3, 128), dtype=torch.float8_e4m3fn),
             torch.empty((128, 128), dtype=torch.float8_e4m3fn),
@@ -279,7 +277,7 @@ def test_invalid_byte_scales_never_reach_legacy_dispatch(monkeypatch, invalid):
         ws = torch.empty((3, 1), dtype=torch.uint8)
     else:
         xs = xs.float()
-    with pytest.raises(AssertionError, match="Expected E8M0 group32 scale shapes"):
+    with pytest.raises(AssertionError, match="Expected group32 scale shapes"):
         gemm_op_a8w8.gemm_a8w8_blockscale(x, w, xs, ws)
 
 

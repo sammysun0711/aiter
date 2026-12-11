@@ -101,6 +101,9 @@ the `kernels.py` docstring has a complete example. Then run the checks below.
 
 Add it to `SEARCH_SPACE`; add an alias if a family spells it differently. Nothing else.
 
+The gfx942 FP32 group32 family uses `EXPLICIT_PIPELINE` to select an explicit
+`tl.range` stage count or the compiler's loop policy. Both choices are in `SEARCH_SPACE`.
+
 ## Checks after any change
 
     export PYTHONPATH=/path/to/aiter

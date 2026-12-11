@@ -799,6 +799,31 @@ def gemm_a8w8_blockscale(shape, backend):
     return call, (x, w, x_scale, w_scale, y), should_skip
 
 
+@kernel("GEMM-A8W8_BLOCKSCALE_GROUP32", bits=(8, 8), backend_kwarg=False)
+def gemm_a8w8_blockscale_group32_fp32(shape, backend):
+    import torch
+
+    from aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale_group32 import (
+        gemm_a8w8_blockscale_group32 as gemm,
+    )
+    from op_tests.triton_tests.gemm.basic.test_gemm_a8w8_blockscale import (
+        generate_gemm_a8w8_blockscale_inputs,
+    )
+
+    M, N, K = shape["M"], shape["N"], shape["K"]
+    x, w, _, x_scale, _, w_scale, y = generate_gemm_a8w8_blockscale_inputs(
+        M, N, K, 32, 32, dtype=torch.bfloat16, output=True
+    )
+
+    def call(config, x, w, x_scale, w_scale, y):
+        return gemm(x, w, x_scale, w_scale, dtype=torch.bfloat16, y=y, config=config)
+
+    def should_skip(config):
+        return config["BLOCK_SIZE_K"] != 32
+
+    return call, (x, w, x_scale, w_scale, y), should_skip
+
+
 @kernel(
     "GEMM-A8W8_BLOCKSCALE_PRESHUFFLED",
     bits=(8, 8),

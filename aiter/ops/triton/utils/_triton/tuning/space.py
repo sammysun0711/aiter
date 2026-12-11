@@ -24,6 +24,7 @@ SEARCH_SPACE = {
     "GROUP_SIZE_M": [1, 4, 8, 16],
     "num_warps": [1, 2, 4, 8],
     "num_stages": [1, 2],
+    "EXPLICIT_PIPELINE": [True, False],
     "waves_per_eu": [1, 2, 4, 6, 8],
     "matrix_instr_nonkdim": [16],
     "cache_modifier": [".cg", None],

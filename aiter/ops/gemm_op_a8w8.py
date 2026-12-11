@@ -1550,12 +1550,21 @@ def gemm_a8w8_blockscale_fake(
 
 
 def _group32_w_scale_block(XQ, WQ, x_scale, w_scale) -> str | None:
-    """ "1x32" or "32x32" for native E8M0 group32 operands (typed or uint8
-    scales), else None."""
+    """Return the compact group32 weight layout for E8M0 or FNUZ/FP32 inputs."""
+    native_scales = x_scale.dtype in (
+        dtypes.fp8_e8m0,
+        torch.uint8,
+    ) and w_scale.dtype in (dtypes.fp8_e8m0, torch.uint8)
+    fp32_scales = (
+        x_scale.dtype == w_scale.dtype == dtypes.fp32
+        and XQ.dtype == WQ.dtype == torch.float8_e4m3fnuz
+    )
     if not (
-        x_scale.dtype in (dtypes.fp8_e8m0, torch.uint8)
-        and w_scale.dtype in (dtypes.fp8_e8m0, torch.uint8)
+        (native_scales or fp32_scales)
         and XQ.ndim == WQ.ndim == 2
+        and XQ.shape[1] > 0
+        and XQ.shape[1] % 32 == 0
+        and WQ.shape[1] == XQ.shape[1]
         and x_scale.shape == (XQ.shape[0], XQ.shape[1] // 32)
     ):
         return None
@@ -1568,13 +1577,21 @@ def _group32_w_scale_block(XQ, WQ, x_scale, w_scale) -> str | None:
 
 
 def gemm_a8w8_blockscale_group32_supported(
-    w_scale_block: str, bpreshuffle: bool = False
+    w_scale_block: str,
+    bpreshuffle: bool = False,
+    *,
+    scale_dtype: torch.dtype = dtypes.fp8_e8m0,
 ) -> bool:
-    """Whether this arch has a group32 GEMM (E8M0 scales, ``w_scale_block``
-    "1x32" or "32x32") for the weight's layout: the Triton one
-    `gemm_a8w8_blockscale` runs for a row-major weight, the FlyDSL one
-    `gemm_a8w8_blockscale_bpreshuffle` routes a (16, 16)-preshuffled weight to."""
+    """Check support for the group32 scale format and weight layout.
+
+    FP32 scales require unshuffled FNUZ weights on gfx942. E8M0 scales use
+    the existing Triton or preshuffled paths for the selected architecture.
+    """
     assert w_scale_block in ("1x32", "32x32"), f"{w_scale_block=} is not group32"
+    if scale_dtype == dtypes.fp32:
+        return not bpreshuffle and get_gfx() == "gfx942"
+    if scale_dtype not in (dtypes.fp8_e8m0, torch.uint8):
+        return False
     if not bpreshuffle:
         # gemm_a8w8_blockscale_group32's own gate.
         return get_gfx() == "gfx950"
@@ -1913,13 +1930,14 @@ def _gemm_a8w8_blockscale_native(
     tuned rows, as the bpreshuffle replay names ``out=``.
     """
     is_group32 = _group32_w_scale_block(XQ, WQ, x_scale, w_scale) is not None
+    assert not (
+        is_group32 and x_scale.dtype == dtypes.fp32 and isBpreshuffled
+    ), "FNUZ/FP32 group32 requires unshuffled weights"
     # A malformed byte-scale layout must not fall through to FP32 CK dispatch.
     assert (
         is_group32 or x_scale.dtype == w_scale.dtype == dtypes.fp32
-    ), "Expected E8M0 group32 scale shapes (typed or uint8), or FP32 128x128 scales"
-    assert (
-        split_k is None or is_group32
-    ), "split_k override requires native group32 operands"
+    ), "Expected group32 scale shapes or FP32 128x128 scales"
+    assert split_k is None or is_group32, "split_k override requires group32 operands"
     assert dtype in (dtypes.bf16, dtypes.fp16) or (
         is_group32 and dtype == dtypes.fp32
     ), f"Output {dtype=} is currently not supported in gemm_a8w8"
@@ -2032,14 +2050,14 @@ def gemm_a8w8_blockscale(
 ) -> torch.Tensor:
     """Blockscaled A8W8 GEMM with configuration-first backend dispatch.
 
-    Native E8M0 group32 scales (typed tensors or uint8 views) use
+    E8M0 group32 scales and gfx942 FNUZ/FP32 group32 scales use
     AITER_CONFIG_GEMM_A8W8_BLOCKSCALE_GROUP32;
     FP32 128x128 scales use AITER_CONFIG_GEMM_A8W8_BLOCKSCALE. Both tables are
     queried through get_CKGEMM_config before choosing a fallback. A split-K CK
     or CK-Tile row runs without split-K for output other than BF16. Group32
     currently supports libtype="triton", also its default on a config miss.
     Triton tile and split-K parameters come from its own tuning tables.
-    For native group32 operands, split_k optionally overrides the positive
+    For group32 operands, split_k optionally overrides the positive
     partition count without changing configured backend selection.
     Group32 with isBpreshuffled (weights shuffled (16, 16)) goes to
     gemm_a8w8_blockscale_bpreshuffle's E8M0 route and its

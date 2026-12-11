@@ -205,6 +205,14 @@ loaders, the JSON format and the steps to add a config. To tune a GEMM, use
 the scripts in [`utils/_triton/tuning/`](utils/_triton/tuning/README.md).
 They write the tuned files into `configs/`.
 
+### FP32 group32 on gfx942
+
+The gfx942 FNUZ/FP32 group32 GEMM uses `GEMM-A8W8_BLOCKSCALE_GROUP32`.
+It keeps weight scales compact and reuses the blockscale kernel.
+Its JSON `EXPLICIT_PIPELINE` flag selects an explicit `tl.range` stage count
+or the compiler's loop policy. Other config families retain explicit staging.
+The model CSV selects the Triton backend; tile and pipeline values stay in JSON.
+
 ### Config-aware kernel names in traces
 
 `make_kernel_repr` puts the config values in the kernel name. Then each trace

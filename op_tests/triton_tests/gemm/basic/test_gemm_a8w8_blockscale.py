@@ -21,8 +21,8 @@ block_shape = (128, 128)
 DEVICE_ARCH = arch_info.get_arch()
 
 
-def run_torch(x, weight, x_scale, w_scale, dtype=torch.bfloat16):
-    block_shape_n, block_shape_k = block_shape
+def run_torch(x, weight, x_scale, w_scale, dtype=torch.bfloat16, block_size=None):
+    block_shape_n, block_shape_k = block_shape if block_size is None else block_size
     m, k = x.shape
     n = weight.shape[0]
     x_scale = x_scale.repeat_interleave(block_shape_k, dim=1)

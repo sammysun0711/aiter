@@ -11,6 +11,9 @@ from aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale import (
 from aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale import (
     gemm_a8w8_blockscale_preshuffle as triton_gemm_a8w8_blockscale_preshuffle,
 )
+from aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale_group32 import (
+    gemm_a8w8_blockscale_group32,
+)
 from aiter.test_common import checkAllclose
 from op_tests.op_benchmarks.triton.utils.argparse import (
     add_argparse_ff,
@@ -66,7 +69,7 @@ def bench_gemm_fn(
         x, weight, weight_shuffled, x_scale, x_scale_shuffled, w_scale, y_ref = _p_gen()
         bench_weight = weight_shuffled if shuffle else weight
         bench_x_scale = x_scale_shuffled if shuffle else x_scale
-        ref = run_torch(x, weight, x_scale, w_scale, c_dtype)
+        ref = run_torch(x, weight, x_scale, w_scale, c_dtype, block_size=block_shape)
         out = impl(x, bench_weight, bench_x_scale, w_scale, c_dtype, y_ref)
         checkAllclose(ref, out, msg=f"M={M},N={N},K={K}")
 
@@ -185,10 +188,15 @@ def run_shape_benchmark(args, impl):
 
 
 def run_benchmark(args, defaults):
+    global block_shape
+    block_shape = (32, 32) if args.group32_fp32 else (128, 128)
     assert not (args.shape and args.model) or not (
         args.shape and args.M
     ), "User can specify --shape or --model MODEL -M VAL exclusively"
-    if args.gluon:
+    if args.group32_fp32:
+        assert not args.gluon and not args.preshuffle and args.layout == "TN"
+        impl = gemm_a8w8_blockscale_group32
+    elif args.gluon:
         impl = functools.partial(triton_gemm_a8w8_blockscale, backend="gluon")
     elif args.preshuffle:
         impl = triton_gemm_a8w8_blockscale_preshuffle
@@ -219,6 +227,11 @@ def run_benchmark(args, defaults):
 def parse_args(args: list[str] | None = None):
     parser = get_parser(kernel_name="A8W8 GEMM Blockscale")
     parser = add_argparse_ff(parser)
+    parser.add_argument(
+        "--group32-fp32",
+        action="store_true",
+        help="Benchmark compact FNUZ/FP32 group32 operands on gfx942 (TN only).",
+    )
     parser.add_argument(
         "-gluon",
         action="store_true",

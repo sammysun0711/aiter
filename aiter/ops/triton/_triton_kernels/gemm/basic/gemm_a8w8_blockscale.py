@@ -22,6 +22,7 @@ _gemm_a8w8_blockscale_repr = make_kernel_repr(
         "EVEN_K",
         "EVEN_SPLITK",
         "cache_modifier",
+        "EXPLICIT_PIPELINE",
     ],
 )
 
@@ -73,6 +74,7 @@ def _gemm_a8w8_blockscale_kernel(
     EVEN_SPLITK: tl.constexpr,
     cache_modifier: tl.constexpr,
     num_stages: tl.constexpr,
+    EXPLICIT_PIPELINE: tl.constexpr = True,
 ):
     """
     Note: this is Triton jited function and not meant to be called directly. Call gemm_a8w8_blockscale function
@@ -162,7 +164,11 @@ def _gemm_a8w8_blockscale_kernel(
         if not EVEN_SPLITK:
             # SPLITK_BLOCK_SIZE is rounded up, so the last split can run past K
             k_end = tl.minimum(k_end, tl.cdiv(K, BLOCK_SIZE_K))
-        for k in tl.range(pid_k * num_k_iter, k_end, num_stages=num_stages):
+        for k in tl.range(
+            pid_k * num_k_iter,
+            k_end,
+            num_stages=num_stages if EXPLICIT_PIPELINE else None,
+        ):
             # Load the next block of A and B, generate a mask by checking the K dimension.
             # If it is out of bounds, set it to 0.
             if EVEN_K:

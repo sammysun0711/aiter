@@ -4,7 +4,11 @@
 import torch
 
 from aiter.jit.utils.chip_info import get_gfx_runtime
+from aiter.ops.triton.gemm.basic.gemm_a8w8_blockscale import (
+    gemm_a8w8_blockscale,
+)
 from aiter.ops.triton.gemm.basic.gemm_afp8wfp8 import gemm_afp8wfp8
+from aiter.ops.triton.utils.gemm_config_utils import get_gemm_config
 
 
 def gemm_a8w8_blockscale_group32(
@@ -18,10 +22,10 @@ def gemm_a8w8_blockscale_group32(
     split_k: int | None = None,
     config: dict | None = None,
 ) -> torch.Tensor:
-    """Compatibility entry point for E4M3 GEMM with 1x32 or 32x32 E8M0 scales.
+    """Compute group32 GEMM with compact 1x32 or 32x32 weight scales.
 
-    Execution and tuning use the shared AFP8WFP8 implementation. The original
-    contiguous-input contract and argument names remain supported.
+    gfx950 uses E4M3/E8M0 through AFP8WFP8. gfx942 uses FNUZ/FP32 through
+    the existing blockscale kernel. Both paths retain compact scales.
     """
     assert x.ndim == w.ndim == 2, "Expected two matrix operands"
     M, K = x.shape
@@ -30,10 +34,22 @@ def gemm_a8w8_blockscale_group32(
         K > 0 and K % 32 == 0 and weight_k == K and N > 0
     ), "Expected matching positive K divisible by 32 and positive N"
     assert weight_group_rows in (1, 32), "Weight scales must be 1x32 or 32x32"
-    assert x.dtype in (torch.float8_e4m3fn, torch.uint8), "x must be E4M3"
-    assert w.dtype in (torch.float8_e4m3fn, torch.uint8), "w must be E4M3"
-    assert x_scale.dtype in (torch.float8_e8m0fnu, torch.uint8), "x_scale must be E8M0"
-    assert w_scale.dtype in (torch.float8_e8m0fnu, torch.uint8), "w_scale must be E8M0"
+    fp32_scales = x_scale.dtype == w_scale.dtype == torch.float32
+    if fp32_scales:
+        assert (
+            x.dtype == w.dtype == torch.float8_e4m3fnuz
+        ), "FP32 group32 requires FNUZ operands"
+    else:
+        assert x.dtype in (torch.float8_e4m3fn, torch.uint8), "x must be E4M3"
+        assert w.dtype in (torch.float8_e4m3fn, torch.uint8), "w must be E4M3"
+        assert x_scale.dtype in (
+            torch.float8_e8m0fnu,
+            torch.uint8,
+        ), "x_scale must be E8M0"
+        assert w_scale.dtype in (
+            torch.float8_e8m0fnu,
+            torch.uint8,
+        ), "w_scale must be E8M0"
     assert x_scale.shape == (M, K // 32), "Invalid activation scale shape"
     assert w_scale.shape == (
         -(-N // weight_group_rows),
@@ -60,6 +76,17 @@ def gemm_a8w8_blockscale_group32(
         assert y.is_contiguous(), "Output must be contiguous"
     if M == 0:
         return y
+    if fp32_scales:
+        assert get_gfx_runtime() == "gfx942", "FNUZ/FP32 group32 requires gfx942"
+        if config is None:
+            config, _ = get_gemm_config("GEMM-A8W8_BLOCKSCALE_GROUP32", M, N, K)
+        else:
+            config = config.copy()
+        if split_k is not None:
+            config["NUM_KSPLIT"] = split_k
+        return gemm_a8w8_blockscale(
+            x, w, x_scale, w_scale, dtype=dtype, y=y, config=config, backend="triton"
+        )
     assert get_gfx_runtime() == "gfx950", "Group32 FP8 GEMM requires gfx950"
 
     return gemm_afp8wfp8(
